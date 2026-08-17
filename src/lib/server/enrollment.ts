@@ -16,6 +16,8 @@ export async function generateEnrollmentNumber(
     admissionType: string = 'Regular'
 ): Promise<string> {
     
+    const sanitizedBranchId = (branchId && typeof branchId === 'string' && branchId.trim() !== '' && branchId !== 'null' && branchId !== 'undefined') ? branchId.trim() : null;
+
     // 1. Fetch required metadata
     const { data: ayData } = await supabase
         .from('academic_years')
@@ -30,12 +32,12 @@ export async function generateEnrollmentNumber(
         .single();
 
     let branchCode = '';
-    if (branchId) {
+    if (sanitizedBranchId) {
         const { data: branchData } = await supabase
             .from('branches')
             .select('code, collegeid_code')
-            .eq('id', branchId)
-            .single();
+            .eq('id', sanitizedBranchId)
+            .maybeSingle();
         branchCode = branchData?.collegeid_code || '';
     }
     
@@ -68,8 +70,8 @@ export async function generateEnrollmentNumber(
         .eq('course_id', courseId)
         .eq('academic_year_id', academicYearId);
 
-    if (branchId) {
-        query = query.eq('branch_id', branchId);
+    if (sanitizedBranchId) {
+        query = query.eq('branch_id', sanitizedBranchId);
     } else {
         query = query.is('branch_id', null);
     }
@@ -85,7 +87,7 @@ export async function generateEnrollmentNumber(
                 college_id: collegeId,
                 course_id: courseId,
                 academic_year_id: academicYearId,
-                branch_id: branchId,
+                branch_id: sanitizedBranchId,
                 admission_type: admissionType || 'Regular',
                 prefix: sequencePrefix, // Store the new format prefix
                 current_sequence: 0

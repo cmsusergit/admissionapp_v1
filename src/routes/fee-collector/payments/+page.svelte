@@ -4,11 +4,129 @@
     import { toastStore } from '$lib/stores/toastStore';
     import { generateReceiptPDF, downloadReceiptPDF, type ReceiptData } from '$lib/utils/pdfGenerator';
 
-    let { data } = $props();
+    let { data, form } = $props();
 
     let searchTerm = $state(data.searchTerm || '');
     let selectedCourseId = $state(data.selectedCourseId || '');
     let activeTab: 'tuition' | 'application' | 'provisional' = $state(data.activeTab || 'tuition');
+
+    // Re-initiation Modal State
+    let showReinitiateModal = $state(false);
+    let selectedPaymentForReinitiate: any = $state(null);
+    let reinitiateCourseId = $state('');
+    let reinitiateBranchId = $state('');
+    let reinitiateFeeSchemeId = $state('');
+    let reinitiateAmount = $state('');
+    let reinitiatePaymentMode = $state('cash');
+    let reinitiateReferenceNo = $state('');
+    let reinitiatePrefixLetter = $state('F');
+    let reinitiateComponents = $state<Array<{ name: string; amount: number }>>([]);
+
+    let showReviewModal = $state(false);
+    let showConfirmationModal = $state(false);
+    let confirmationData: any = $state(null);
+
+    let availableBranchesForModal = $derived(
+        (data.allCoursesWithBranches || []).find((c: any) => c.id === reinitiateCourseId)?.branches || []
+    );
+
+    $effect(() => {
+        if (form?.reinitiated && form?.success) {
+            confirmationData = form;
+            showReinitiateModal = false;
+            showReviewModal = false;
+            showConfirmationModal = true;
+            toastStore.add(form.message, 'success');
+        } else if (form?.error) {
+            toastStore.add(form.message || 'Operation failed', 'danger');
+        }
+    });
+
+    function loadFeeComponentsForScheme(courseId: string, schemeId: string) {
+        if (!courseId) return;
+        const matchingFs = (data.feeStructures || []).find((fs: any) => 
+            fs.course_id === courseId && (!schemeId || fs.fee_scheme_id === schemeId)
+        );
+
+        if (matchingFs && Array.isArray(matchingFs.fee_components_breakdown)) {
+            const items: Array<{ name: string; amount: number }> = [];
+            matchingFs.fee_components_breakdown.forEach((sec: any) => {
+                if (Array.isArray(sec.items)) {
+                    sec.items.forEach((item: any) => {
+                        items.push({ name: item.name, amount: Number(item.amount) || 0 });
+                    });
+                }
+            });
+            if (items.length > 0) {
+                reinitiateComponents = items;
+                recalculateTotalFromComponents();
+                return;
+            }
+        }
+
+        reinitiateComponents = [
+            { name: 'Tuition Fee', amount: Number(reinitiateAmount) || 0 }
+        ];
+        recalculateTotalFromComponents();
+    }
+
+    function recalculateTotalFromComponents() {
+        const total = reinitiateComponents.reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+        if (total > 0) {
+            reinitiateAmount = total.toFixed(2);
+        }
+    }
+
+    function addComponentRow() {
+        reinitiateComponents = [...reinitiateComponents, { name: 'Other Fee Component', amount: 0 }];
+    }
+
+    function removeComponentRow(index: number) {
+        reinitiateComponents = reinitiateComponents.filter((_, i) => i !== index);
+        recalculateTotalFromComponents();
+    }
+
+    function proceedToReviewModal(e: Event) {
+        e.preventDefault();
+        if (!reinitiateAmount || Number(reinitiateAmount) <= 0) {
+            toastStore.add('Please enter a valid fee amount.', 'warning');
+            return;
+        }
+        showReinitiateModal = false;
+        showReviewModal = true;
+    }
+
+    function openReinitiateModal(payment: any) {
+        selectedPaymentForReinitiate = payment;
+        reinitiateCourseId = payment.applications?.course_id || '';
+        reinitiateBranchId = payment.applications?.branch_id || '';
+        reinitiateFeeSchemeId = payment.applications?.assigned_fee_scheme_id || '';
+        reinitiateAmount = payment.amount ? String(payment.amount) : '';
+        reinitiatePaymentMode = 'cash';
+        reinitiateReferenceNo = '';
+        reinitiatePrefixLetter = 'F';
+
+        loadFeeComponentsForScheme(reinitiateCourseId, reinitiateFeeSchemeId);
+        showReinitiateModal = true;
+    }
+
+    function handleModalCourseChange(event: Event) {
+        const target = event.target as HTMLSelectElement;
+        reinitiateCourseId = target.value;
+        const branches = (data.allCoursesWithBranches || []).find((c: any) => c.id === reinitiateCourseId)?.branches || [];
+        if (branches.length > 0 && !branches.some((b: any) => b.id === reinitiateBranchId)) {
+            reinitiateBranchId = branches[0].id;
+        } else if (branches.length === 0) {
+            reinitiateBranchId = '';
+        }
+        loadFeeComponentsForScheme(reinitiateCourseId, reinitiateFeeSchemeId);
+    }
+
+    function handleModalFeeSchemeChange(event: Event) {
+        const target = event.target as HTMLSelectElement;
+        reinitiateFeeSchemeId = target.value;
+        loadFeeComponentsForScheme(reinitiateCourseId, reinitiateFeeSchemeId);
+    }
 
     $effect(() => {
         searchTerm = data.searchTerm || '';
@@ -355,6 +473,13 @@
                                         <button class="btn btn-sm btn-outline-secondary" title="Download" onclick={() => downloadReceipt(payment)}>
                                             <i class="bi bi-download"></i>
                                         </button>
+                                        <a 
+                                            href="/fee-collector/payments/reinitiate/{payment.id}" 
+                                            class="btn btn-sm btn-outline-warning" 
+                                            title="Re-Initiate Admission & Collect Fees Fresh"
+                                        >
+                                            <i class="bi bi-arrow-repeat"></i>
+                                        </a>
                                     </div>
                                 </td>
                             </tr>
@@ -396,6 +521,325 @@
         {/if}
     </div>
 </div>
+
+<!-- 1. Re-Initiate & Collect Fee Input Modal -->
+{#if showReinitiateModal && selectedPaymentForReinitiate}
+    {@const studentProfiles = selectedPaymentForReinitiate.applications?.student_user?.student_profiles}
+    {@const currentEnrollment = (Array.isArray(studentProfiles) ? studentProfiles[0] : studentProfiles)?.enrollment_number || 'N/A'}
+    {@const studentName = selectedPaymentForReinitiate.applications?.student_user?.full_name || selectedPaymentForReinitiate.applications?.student_user?.email || 'N/A'}
+
+    <div class="modal fade show d-block tab-index-modal" style="background: rgba(0,0,0,0.5);" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content shadow-lg border-0">
+                <div class="modal-header bg-warning bg-gradient text-dark">
+                    <h5 class="modal-title fw-bold">
+                        <i class="bi bi-arrow-repeat me-2"></i> Re-Initiate Admission & Collect Fees Fresh
+                    </h5>
+                    <button type="button" class="btn-close" onclick={() => showReinitiateModal = false}></button>
+                </div>
+                <form onsubmit={proceedToReviewModal}>
+                    <div class="modal-body p-4">
+                        <div class="alert alert-warning d-flex align-items-center gap-2 mb-3">
+                            <i class="bi bi-exclamation-triangle-fill fs-4 text-warning"></i>
+                            <div>
+                                <strong>Student:</strong> {studentName} &bull; 
+                                <strong>Current Enrollment ID:</strong> <span class="badge bg-dark">{currentEnrollment}</span>
+                                <div class="small text-muted mt-1">Re-initiating will log current details into history, generate a new enrollment sequence ID, and issue a fresh fee receipt.</div>
+                            </div>
+                        </div>
+
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Target Course</label>
+                                <select class="form-select" bind:value={reinitiateCourseId} onchange={handleModalCourseChange}>
+                                    {#each data.allCoursesWithBranches || [] as c}
+                                        <option value={c.id}>{c.name} ({c.code})</option>
+                                    {/each}
+                                </select>
+                            </div>
+
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Target Branch</label>
+                                <select class="form-select" bind:value={reinitiateBranchId}>
+                                    <option value="">No Specific Branch / Default</option>
+                                    {#each availableBranchesForModal as b}
+                                        <option value={b.id}>{b.name} ({b.code})</option>
+                                    {/each}
+                                </select>
+                            </div>
+
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Fee Scheme / Category</label>
+                                <select class="form-select" bind:value={reinitiateFeeSchemeId} onchange={handleModalFeeSchemeChange}>
+                                    <option value="">Keep Current / Default Scheme</option>
+                                    {#each data.feeSchemes || [] as fs}
+                                        <option value={fs.id}>{fs.name}</option>
+                                    {/each}
+                                </select>
+                            </div>
+
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Fresh Fee Amount (₹) <span class="text-danger">*</span></label>
+                                <input 
+                                    type="number" 
+                                    step="0.01" 
+                                    class="form-control" 
+                                    bind:value={reinitiateAmount}
+                                    placeholder="Enter fee amount" 
+                                    required 
+                                />
+                            </div>
+
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Payment Mode</label>
+                                <select class="form-select" bind:value={reinitiatePaymentMode}>
+                                    <option value="cash">Cash</option>
+                                    <option value="cheque">Cheque</option>
+                                    <option value="dd">Demand Draft (DD)</option>
+                                    <option value="online_transfer">Online Transfer / UPI</option>
+                                </select>
+                            </div>
+
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">Reference Number / Ref No.</label>
+                                <input 
+                                    type="text" 
+                                    class="form-control" 
+                                    bind:value={reinitiateReferenceNo}
+                                    placeholder="e.g. UTR / Cheque No. / Cash Ref" 
+                                />
+                            </div>
+
+                            <div class="col-md-6">
+                                <label class="form-label fw-semibold">College ID Prefix Letter</label>
+                                <input 
+                                    type="text" 
+                                    class="form-control" 
+                                    bind:value={reinitiatePrefixLetter}
+                                    placeholder="e.g. F" 
+                                />
+                            </div>
+                        </div>
+
+                        <!-- Existing Fee Components Amount Editor -->
+                        {#if reinitiateComponents.length > 0}
+                            <div class="col-12 mt-3">
+                                <label class="form-label fw-bold text-dark mb-2">
+                                    <i class="bi bi-list-check me-1 text-primary"></i> Existing Fee Scheme Component Heads (Modify amounts if required)
+                                </label>
+                                
+                                <div class="card border bg-light p-3">
+                                    <div class="table-responsive">
+                                        <table class="table table-sm table-borderless align-middle mb-0">
+                                            <thead>
+                                                <tr class="border-bottom">
+                                                    <th style="width: 5%;">#</th>
+                                                    <th style="width: 55%;">Fee Component Head</th>
+                                                    <th style="width: 40%;" class="text-end">Assigned Amount (₹)</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {#each reinitiateComponents as comp, idx}
+                                                    <tr>
+                                                        <td>{idx + 1}</td>
+                                                        <td class="fw-semibold text-dark">{comp.name}</td>
+                                                        <td>
+                                                            <div class="input-group input-group-sm">
+                                                                <span class="input-group-text bg-white">₹</span>
+                                                                <input 
+                                                                    type="number" 
+                                                                    step="0.01" 
+                                                                    class="form-control text-end fw-bold text-success" 
+                                                                    placeholder="0.00" 
+                                                                    bind:value={comp.amount} 
+                                                                    oninput={recalculateTotalFromComponents}
+                                                                />
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                {/each}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        {/if}
+                    </div>
+
+                    <div class="modal-footer bg-light px-4 py-3">
+                        <button type="button" class="btn btn-secondary" onclick={() => showReinitiateModal = false}>Cancel</button>
+                        <button type="submit" class="btn btn-warning text-dark fw-bold px-4">
+                            <i class="bi bi-eye-fill me-1"></i> Review & Confirm
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+{/if}
+
+<!-- 2. Pre-Submission Confirmation Dialog (Before Submit) -->
+{#if showReviewModal && selectedPaymentForReinitiate}
+    {@const studentProfiles = selectedPaymentForReinitiate.applications?.student_user?.student_profiles}
+    {@const currentEnrollment = (Array.isArray(studentProfiles) ? studentProfiles[0] : studentProfiles)?.enrollment_number || 'N/A'}
+    {@const studentName = selectedPaymentForReinitiate.applications?.student_user?.full_name || selectedPaymentForReinitiate.applications?.student_user?.email || 'N/A'}
+    {@const selectedCourse = (data.allCoursesWithBranches || []).find((c: any) => c.id === reinitiateCourseId)}
+    {@const selectedBranch = selectedCourse?.branches?.find((b: any) => b.id === reinitiateBranchId)}
+    {@const selectedFeeScheme = (data.feeSchemes || []).find((fs: any) => fs.id === reinitiateFeeSchemeId)}
+
+    <div class="modal fade show d-block tab-index-modal" style="background: rgba(0,0,0,0.6);" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content shadow-lg border-0">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold">
+                        <i class="bi bi-file-earmark-check me-2"></i> Confirm Re-Initiation & Fee Collection
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" onclick={() => { showReviewModal = false; showReinitiateModal = true; }}></button>
+                </div>
+
+                <form method="POST" action="?/reinitiateAdmissionAndCollect">
+                    <input type="hidden" name="application_id" value={selectedPaymentForReinitiate.application_id} />
+                    <input type="hidden" name="new_course_id" value={reinitiateCourseId} />
+                    <input type="hidden" name="new_branch_id" value={reinitiateBranchId} />
+                    <input type="hidden" name="new_fee_scheme_id" value={reinitiateFeeSchemeId} />
+                    <input type="hidden" name="amount" value={reinitiateAmount} />
+                    <input type="hidden" name="payment_mode" value={reinitiatePaymentMode} />
+                    <input type="hidden" name="reference_no" value={reinitiateReferenceNo} />
+                    <input type="hidden" name="enrollment_prefix_letter" value={reinitiatePrefixLetter} />
+                    <input 
+                        type="hidden" 
+                        name="fee_components_breakdown" 
+                        value={JSON.stringify(reinitiateComponents.length > 0 ? [{ name: "Fee Breakdown", items: reinitiateComponents }] : [])} 
+                    />
+
+                    <div class="modal-body p-4">
+                        <div class="alert alert-info border-info mb-3">
+                            <i class="bi bi-info-circle-fill me-1"></i> Please review all details carefully before confirming fee collection. Submitting will record the previous admission state to transfer history, generate a new enrollment sequence ID, and issue a fresh fee receipt.
+                        </div>
+
+                        <div class="card border-0 bg-light p-3 mb-3">
+                            <h6 class="fw-bold text-dark border-bottom pb-2 mb-3">
+                                <i class="bi bi-person-lines-fill me-1 text-primary"></i> Re-Initiation Summary
+                            </h6>
+                            <div class="row g-2">
+                                <div class="col-sm-5 text-muted">Student Name:</div>
+                                <div class="col-sm-7 fw-bold text-dark">{studentName}</div>
+
+                                <div class="col-sm-5 text-muted">Previous Enrollment ID:</div>
+                                <div class="col-sm-7"><span class="badge bg-dark">{currentEnrollment}</span></div>
+
+                                <div class="col-sm-5 text-muted">Target Course:</div>
+                                <div class="col-sm-7 fw-semibold">{selectedCourse?.name || 'Current Course'} ({selectedCourse?.code || 'CRS'})</div>
+
+                                <div class="col-sm-5 text-muted">Target Branch:</div>
+                                <div class="col-sm-7 fw-semibold">{selectedBranch?.name || 'Default Branch'}</div>
+
+                                <div class="col-sm-5 text-muted">Fee Scheme / Category:</div>
+                                <div class="col-sm-7 fw-semibold text-primary">{selectedFeeScheme?.name || 'Current / Default Scheme'}</div>
+
+                                <div class="col-sm-5 text-muted">Total Fresh Fee Amount:</div>
+                                <div class="col-sm-7 fw-bold text-success fs-5">₹{Number(reinitiateAmount).toFixed(2)}</div>
+
+                                <div class="col-sm-5 text-muted">Payment Mode & Ref:</div>
+                                <div class="col-sm-7 text-uppercase fw-semibold">{reinitiatePaymentMode} {reinitiateReferenceNo ? `(Ref: ${reinitiateReferenceNo})` : ''}</div>
+                            </div>
+                        </div>
+
+                        {#if reinitiateComponents.length > 0}
+                            <div class="card border p-3">
+                                <h6 class="fw-bold text-dark mb-2">
+                                    <i class="bi bi-list-check me-1 text-primary"></i> Itemized Fee Components Breakdown
+                                </h6>
+                                <div class="table-responsive">
+                                    <table class="table table-sm table-bordered mb-0">
+                                        <thead class="table-light">
+                                            <tr>
+                                                <th>#</th>
+                                                <th>Fee Head</th>
+                                                <th class="text-end">Amount (₹)</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {#each reinitiateComponents as comp, idx}
+                                                <tr>
+                                                    <td>{idx + 1}</td>
+                                                    <td>{comp.name}</td>
+                                                    <td class="text-end fw-semibold">₹{Number(comp.amount).toFixed(2)}</td>
+                                                </tr>
+                                            {/each}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        {/if}
+                    </div>
+
+                    <div class="modal-footer bg-light px-4 py-3 justify-content-between">
+                        <button type="button" class="btn btn-outline-secondary" onclick={() => { showReviewModal = false; showReinitiateModal = true; }}>
+                            <i class="bi bi-arrow-left me-1"></i> Back & Edit
+                        </button>
+                        <button type="submit" class="btn btn-warning text-dark fw-bold px-4">
+                            <i class="bi bi-check-circle-fill me-1"></i> Confirm & Submit Fee Collection
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+{/if}
+
+<!-- 3. Final Post-Submission Success Modal Dialog (After Submit) -->
+{#if showConfirmationModal && confirmationData}
+    <div class="modal fade show d-block tab-index-modal" style="background: rgba(0,0,0,0.6);" tabindex="-1">
+        <div class="modal-dialog modal-md modal-dialog-centered">
+            <div class="modal-content shadow-lg border-0">
+                <div class="modal-header bg-success text-white">
+                    <h5 class="modal-title fw-bold">
+                        <i class="bi bi-patch-check-fill me-2"></i> Re-Initiation Successful
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" onclick={() => showConfirmationModal = false}></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="alert alert-success text-center py-2 mb-3">
+                        <i class="bi bi-check-circle-fill me-1"></i> Fresh fee collection completed & receipt issued!
+                    </div>
+
+                    <div class="card border-0 bg-light p-3 mb-3">
+                        <div class="row g-2 small">
+                            <div class="col-5 text-muted">Student Name:</div>
+                            <div class="col-7 fw-bold text-dark">{confirmationData.studentName}</div>
+
+                            <div class="col-5 text-muted">Previous Enrollment ID:</div>
+                            <div class="col-7"><span class="badge bg-secondary">{confirmationData.previousEnrollmentNumber}</span></div>
+
+                            <div class="col-5 text-muted">New Enrollment ID:</div>
+                            <div class="col-7"><span class="badge bg-success fs-6">{confirmationData.newEnrollmentNumber}</span></div>
+
+                            <div class="col-5 text-muted">Receipt Number:</div>
+                            <div class="col-7 fw-bold text-primary">{confirmationData.receiptNo || 'N/A'}</div>
+
+                            <div class="col-5 text-muted">Total Amount Paid:</div>
+                            <div class="col-7 fw-bold text-success fs-6">₹{Number(confirmationData.amount).toFixed(2)}</div>
+
+                            <div class="col-5 text-muted">Payment Mode:</div>
+                            <div class="col-7 text-uppercase fw-semibold">{confirmationData.paymentMode} ({confirmationData.referenceNo})</div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light px-4 py-3 justify-content-between">
+                    <button type="button" class="btn btn-outline-secondary" onclick={() => showConfirmationModal = false}>
+                        Close
+                    </button>
+                    {#if confirmationData.createdPayment}
+                        <button type="button" class="btn btn-primary" onclick={() => printReceipt(confirmationData.createdPayment)}>
+                            <i class="bi bi-printer me-1"></i> Print Receipt PDF
+                        </button>
+                    {/if}
+                </div>
+            </div>
+        </div>
+    </div>
+{/if}
 
 <style>
     .table-responsive {

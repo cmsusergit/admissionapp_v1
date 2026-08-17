@@ -60,7 +60,6 @@ function loadGujcetPercentileLookup(filePath) {
 
   const lookupMap = new Map();
 
-  // Data starts at row index 5 in gujcetpdf.xlsx, formatted in pairs of columns (0-1, 2-3, 4-5)
   for (let rowIndex = 5; rowIndex < data.length; rowIndex++) {
     const row = data[rowIndex];
     if (!row || row.length === 0) continue;
@@ -148,17 +147,55 @@ function getGujcetScore(formData, subjectKeys) {
 }
 
 /**
+ * Safely extracts ACPC / ACPDC number and ACPC merit rank from form_data or profile_data
+ */
+function getAcpcDetails(app) {
+  const formData = app.form_data || {};
+  const profile = Array.isArray(app.users?.student_profiles)
+    ? app.users.student_profiles[0]
+    : app.users?.student_profiles;
+  const profileData = profile?.profile_data || {};
+
+  const acpcNumber =
+    formData.acpc_number ||
+    formData.acpc_app_number ||
+    formData.acpc_application_number ||
+    formData.acpc_seat_number ||
+    formData.acpdc_number ||
+    formData.acpdc_app_number ||
+    formData.acpdc_application_number ||
+    formData.acpdc_seat_number ||
+    profileData.acpc_number ||
+    profileData.acpc_application_number ||
+    profileData.acpdc_number ||
+    profileData.acpdc_application_number ||
+    'N/A';
+
+  const acpcMeritNumber =
+    formData.acpc_merit_number ||
+    formData.acpc_merit_no ||
+    formData.acpc_rank ||
+    formData.acpdc_merit_number ||
+    formData.acpdc_merit_no ||
+    formData.acpdc_rank ||
+    formData.merit_rank ||
+    profileData.acpc_merit_number ||
+    profileData.acpdc_merit_number ||
+    'N/A';
+
+  return { acpcNumber, acpcMeritNumber };
+}
+
+/**
  * Performs lookup for percentile given a total score and map
  */
 function lookupPercentile(score, map) {
   if (score === null || isNaN(score)) return 'N/A';
   if (map.has(score)) return map.get(score);
 
-  // Try rounding to nearest 0.25 step
   const step025 = Math.round(score * 4) / 4;
   if (map.has(step025)) return map.get(step025);
 
-  // Try rounding to nearest integer
   const roundedInt = Math.round(score);
   if (map.has(roundedInt)) return map.get(roundedInt);
 
@@ -205,6 +242,9 @@ async function generateBoardExcel(boardType, applications, boardPercentileMap, g
 
     if (!isTargetBoard) continue;
 
+    // Extract ACPC details
+    const { acpcNumber, acpcMeritNumber } = getAcpcDetails(app);
+
     // Extract Board Theory Marks
     const physicsTheory = getTheoryScore(formData, ['physics', 'phy', 'physics_theory']);
     const chemistryTheory = getTheoryScore(formData, ['chemistry', 'chem', 'chemistry_theory']);
@@ -240,6 +280,8 @@ async function generateBoardExcel(boardType, applications, boardPercentileMap, g
       'Full Name': app.users?.full_name || 'N/A',
       'Email': app.users?.email || 'N/A',
       'Enrollment Number': enrollmentNumber,
+      'ACPC / ACPDC Number': acpcNumber,
+      'ACPC Merit Rank': acpcMeritNumber,
       'Board': boardStr,
       'Course Name': app.courses?.name || 'N/A',
       'College Code': collegeCode,
@@ -269,6 +311,8 @@ async function generateBoardExcel(boardType, applications, boardPercentileMap, g
       { wch: 35 }, // Full Name
       { wch: 32 }, // Email
       { wch: 20 }, // Enrollment Number
+      { wch: 22 }, // ACPC / ACPDC Number
+      { wch: 20 }, // ACPC Merit Rank
       { wch: 15 }, // Board
       { wch: 35 }, // Course Name
       { wch: 15 }, // College Code
@@ -325,7 +369,8 @@ async function main() {
         student_profiles (
           user_id,
           enrollment_number,
-          admission_status
+          admission_status,
+          profile_data
         )
       ),
       courses:course_id (

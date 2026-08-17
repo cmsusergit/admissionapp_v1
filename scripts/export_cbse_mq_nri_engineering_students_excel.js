@@ -137,6 +137,43 @@ function getGujcetScore(formData, subjectKeys) {
   return null;
 }
 
+function getAcpcDetails(app) {
+  const formData = app.form_data || {};
+  const profile = Array.isArray(app.users?.student_profiles)
+    ? app.users.student_profiles[0]
+    : app.users?.student_profiles;
+  const profileData = profile?.profile_data || {};
+
+  const acpcNumber =
+    formData.acpc_number ||
+    formData.acpc_app_number ||
+    formData.acpc_application_number ||
+    formData.acpc_seat_number ||
+    formData.acpdc_number ||
+    formData.acpdc_app_number ||
+    formData.acpdc_application_number ||
+    formData.acpdc_seat_number ||
+    profileData.acpc_number ||
+    profileData.acpc_application_number ||
+    profileData.acpdc_number ||
+    profileData.acpdc_application_number ||
+    'N/A';
+
+  const acpcMeritNumber =
+    formData.acpc_merit_number ||
+    formData.acpc_merit_no ||
+    formData.acpc_rank ||
+    formData.acpdc_merit_number ||
+    formData.acpdc_merit_no ||
+    formData.acpdc_rank ||
+    formData.merit_rank ||
+    profileData.acpc_merit_number ||
+    profileData.acpdc_merit_number ||
+    'N/A';
+
+  return { acpcNumber, acpcMeritNumber };
+}
+
 function lookupPercentile(score, map) {
   if (score === null || isNaN(score)) return 'N/A';
   if (map.has(score)) return map.get(score);
@@ -160,7 +197,7 @@ async function exportCbseStudents() {
     .from('applications')
     .select(`
       id, form_type, form_data, status, submitted_at, student_id,
-      users:student_id ( id, full_name, email, student_profiles ( enrollment_number ) ),
+      users:student_id ( id, full_name, email, student_profiles ( enrollment_number, profile_data ) ),
       courses:course_id ( id, name, code, colleges:college_id ( id, name, code ) ),
       account_admissions!inner ( id, admission_number )
     `)
@@ -186,6 +223,8 @@ async function exportCbseStudents() {
     const boardStr = String(formData.board || formData.board_name || 'N/A').trim();
     const isCbse = boardStr.toUpperCase().includes('CBSE') || boardStr.toUpperCase().includes('CENTRAL BOARD');
     if (!isCbse) continue;
+
+    const { acpcNumber, acpcMeritNumber } = getAcpcDetails(app);
 
     const physicsTheory = getTheoryScore(formData, ['physics', 'phy', 'physics_theory']);
     const chemistryTheory = getTheoryScore(formData, ['chemistry', 'chem', 'chemistry_theory']);
@@ -215,6 +254,8 @@ async function exportCbseStudents() {
       'Full Name': app.users?.full_name || 'N/A',
       'Email': app.users?.email || 'N/A',
       'Enrollment Number': enrollmentNumber,
+      'ACPC / ACPDC Number': acpcNumber,
+      'ACPC Merit Rank': acpcMeritNumber,
       'Board': boardStr,
       'Course Name': app.courses?.name || 'N/A',
       'College Code': collegeCode,
@@ -240,9 +281,9 @@ async function exportCbseStudents() {
     XLSX.utils.book_append_sheet(workbook, worksheet, 'CBSE_Students_Percentile');
 
     worksheet['!cols'] = [
-      { wch: 35 }, { wch: 32 }, { wch: 20 }, { wch: 15 }, { wch: 35 }, { wch: 15 },
-      { wch: 22 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 16 }, { wch: 18 },
-      { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 15 }, { wch: 18 }
+      { wch: 35 }, { wch: 32 }, { wch: 20 }, { wch: 22 }, { wch: 20 }, { wch: 15 },
+      { wch: 35 }, { wch: 15 }, { wch: 22 }, { wch: 16 }, { wch: 18 }, { wch: 16 },
+      { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 15 }, { wch: 18 }
     ];
 
     XLSX.writeFile(workbook, outputExcelPath);

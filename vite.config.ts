@@ -4,6 +4,11 @@ import { sveltekit } from '@sveltejs/kit/vite';
 
 export default defineConfig({
 	plugins: [sveltekit()],
+	server: {
+		host: '0.0.0.0',
+		port: 4040,
+		allowedHosts: true
+	},
 
 	test: {
 		expect: { requireAssertions: true },
