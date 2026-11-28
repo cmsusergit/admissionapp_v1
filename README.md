@@ -82,3 +82,45 @@ Run the sync script using Node.js:
   node scripts/sync_supabase.js --storage
   ```
 
+---
+
+## Supabase Cloud to Local / Network Folder Backup
+
+Use `scripts/backup_supabase.js` when you want to **back up Supabase Cloud (database + storage) directly to a local folder or LAN/NAS share** on your network—without requiring a running local Supabase Docker instance.
+
+### 1. Configuration
+
+Uses your existing `.env` keys (`PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`). Optionally add:
+
+```bash
+# Optional: Destination directory (local path or mounted network/UNC path)
+BACKUP_DIR="/mnt/nas/supabase-backups"
+# Optional: Full PostgreSQL binary dump via pg_dump (if PostgreSQL client tools are installed)
+DATABASE_URL="postgresql://postgres:[password]@db.your-remote-project.supabase.co:5432/postgres"
+# Optional: Automatically delete DB snapshots older than N days
+BACKUP_RETENTION_DAYS="30"
+```
+
+### 2. Usage
+
+* **Dry-run (verify connection, discovered tables, and storage files without writing):**
+  ```bash
+  node scripts/backup_supabase.js --dry-run
+  ```
+
+* **Backup both Database and Storage to a local or network path:**
+  ```bash
+  node scripts/backup_supabase.js --all --out /path/to/local-or-network-folder
+  ```
+
+* **Backup Database only (auto-selects `pg_dump` if available, else full paginated API JSON):**
+  ```bash
+  node scripts/backup_supabase.js --db --method auto
+  ```
+
+* **Backup Storage buckets only (incremental mirror using size + timestamp):**
+  ```bash
+  node scripts/backup_supabase.js --storage --concurrency 5
+  ```
+
+
